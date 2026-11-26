@@ -43,7 +43,8 @@
  *  11. Zero console errors across the whole run.
  *
  * It self-provisions: builds the SDK (so the playground exercises the CURRENT
- * source, never a stale dist/), spawns `next dev` on :3005, asserts, and tears
+ * source, never a stale dist/), spawns `next dev` on :3005 (PAYKIT_UI_PORT
+ * moves it, for a machine where 3005 is taken), asserts, and tears
  * the server down in a `finally` (also on failure). Nothing is left running.
  *
  *   node e2e/smoke.mjs        # from the repo root; exit 0 = all pass, 1 = any fail
@@ -66,7 +67,8 @@ const FRONTEND = join(ROOT, "frontend");
 const require = createRequire(join(FRONTEND, "package.json"));
 const { chromium, webkit } = require("playwright");
 
-const UI_PORT = 3005; // the port `npm run dev` binds in frontend/package.json
+// The port `npm run dev` binds in frontend/package.json, unless PAYKIT_UI_PORT says otherwise.
+const UI_PORT = Number(process.env.PAYKIT_UI_PORT || 3005);
 const UI = `http://127.0.0.1:${UI_PORT}`;
 
 // Expected badge text, exactly as `frontend/app/page.tsx` renders it.
@@ -230,8 +232,8 @@ try {
   await check("npm run build -> dist/", () => run("npm run build", "npm", ["run", "build"], ROOT));
 
   console.log("Starting playground:");
-  const uiProc = launch("frontend", "npm", ["run", "dev"], FRONTEND);
-  await check("frontend listening (:3005)", () => waitUntil("frontend port", () => portListening(UI_PORT), 90000, uiProc));
+  const uiProc = launch("frontend", join(FRONTEND, "node_modules/.bin/next"), ["dev", "-p", String(UI_PORT)], FRONTEND);
+  await check(`frontend listening (:${UI_PORT})`, () => waitUntil("frontend port", () => portListening(UI_PORT), 90000, uiProc));
   // `next dev` binds the port before it can serve — a bare port check races the
   // first compile and yields ERR_EMPTY_RESPONSE. Wait for a real 200.
   await check("frontend serving HTTP 200", () =>
@@ -244,7 +246,7 @@ try {
   );
 
   // ---- UI live-fire: real browser, real compiled SDK, 0 console errors -----
-  console.log("UI (headless Chromium @ :3005):");
+  console.log(`UI (headless Chromium @ :${UI_PORT}):`);
   browser = await chromium.launch();
   const page = await (await browser.newContext()).newPage();
   const consoleErrors = [];

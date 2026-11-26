@@ -14,7 +14,8 @@
  * tests/docs_examples.test.ts fails when those sources change without a
  * re-capture, or when an image is replaced outside this flow.
  *
- * It starts its own `next start` on CAPTURE_PORT and stops only that process.
+ * It starts its own `next start` on CAPTURE_PORT (3007, or PAYKIT_CAPTURE_PORT)
+ * and stops only that process.
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -30,7 +31,7 @@ const FRONTEND = join(ROOT, "frontend");
 // Playwright is a devDependency of frontend/: resolve that pinned copy.
 const { chromium } = createRequire(join(FRONTEND, "package.json"))("playwright");
 
-const CAPTURE_PORT = 3007;
+const CAPTURE_PORT = Number(process.env.PAYKIT_CAPTURE_PORT || 3007);
 const URL = `http://127.0.0.1:${CAPTURE_PORT}`;
 const OG = "frontend/public/og.png";
 const SCREENSHOT = "docs/screenshot.png";
@@ -90,6 +91,13 @@ async function clickUntil(locator, done, timeoutMs = 30_000) {
   throw new Error("the click never took effect");
 }
 
+/** Fonts loaded and every entrance or pop finished: the frame a visitor settles on. */
+const settled = (page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+  });
+
 const buildEnv = { ...process.env };
 delete buildEnv.NEXT_PUBLIC_API_URL;
 delete buildEnv.NEXT_PUBLIC_SITE_URL;
@@ -124,6 +132,7 @@ try {
   await og.goto(URL);
   await og.getByText("In-browser SDK", { exact: true }).waitFor({ timeout: 30_000 });
   await og.getByText("0 total").waitFor();
+  await settled(og);
   await og.screenshot({ path: join(ROOT, OG) });
 
   // README screenshot: two charges with one key — the second served from the
@@ -144,6 +153,7 @@ try {
   if (providerCalls !== "1") {
     throw new Error(`expected one provider call for two charges, got ${providerCalls}`);
   }
+  await settled(page);
   await page.screenshot({ path: join(ROOT, SCREENSHOT) });
 
   const capturedAt = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, local date
