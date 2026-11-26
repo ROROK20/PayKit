@@ -73,6 +73,17 @@ describe("the payments tab and its driver say what they measure", () => {
     expect(driver).toContain("tamper: with the cache dropped");
     expect(driver).toContain("reset clears every cached key");
   });
+
+  test("Show me plays through the form's own charge path, and writes nothing to the ledger itself", () => {
+    const showMe = page.slice(page.indexOf("const showMe = async"), page.indexOf("const tryIt ="));
+    expect(showMe.length).toBeGreaterThan(0);
+    expect(showMe.match(/await charge\(request\);/g)).toHaveLength(2);
+    expect(showMe).not.toContain("setLedger");
+    expect(page).toContain("onCharge={() => charge(draft)}");
+    // The driver plays it against the real SDK, and plays the case where it must not read as a HIT.
+    expect(driver).toContain("Show me resets, then plays a MISS (+1) and a same-key HIT (+0)");
+    expect(driver).toContain("never a HIT");
+  });
 });
 
 describe("the playground is described as what it is", () => {
@@ -85,6 +96,16 @@ describe("the playground is described as what it is", () => {
     }
     expect(page).toContain("new CountingMockProvider(");
     expect(page).toContain("Payments go to its in-memory mock provider");
+  });
+
+  test("the first screen says nothing is really charged, and How this demo runs keeps every setup fact", () => {
+    expect(page).toContain('<strong className="font-bold">Nothing is really charged.</strong>');
+    const about = page.slice(page.indexOf('<details className="about">'), page.indexOf("</details>"));
+    expect(about).toContain("real PayKit SDK");
+    expect(about).toContain("Payments go to its in-memory mock provider, so nothing is charged.");
+    expect(about).toContain("The webhook tab runs a Web Crypto reimplementation of its engine, held to it by a parity test.");
+    expect(about).toContain("By default everything runs in your browser (no backend)");
+    expect(about).toContain("NEXT_PUBLIC_API_URL");
   });
 
   test("the comments and the playground's README name only what it runs", () => {

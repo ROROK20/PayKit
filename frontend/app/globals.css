@@ -17,6 +17,8 @@
   --signal: oklch(0.905 0.185 105);
   --refuse: oklch(0.49 0.185 28);
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Entrances and pops: fast out of the gate, a long settle. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 @layer base {
@@ -79,29 +81,243 @@
     font-stretch: 75%;
   }
 
-  /* ── The band ── */
+  /* ── The band: the hero ── */
   .band {
     background: var(--signal);
     color: var(--ink);
     border-block: 2px solid var(--ink);
   }
 
-  .counters {
-    font-family: var(--font-mono), ui-monospace, monospace;
-    font-weight: 800;
-    font-size: 2.125rem;
-    line-height: 1.15;
-    letter-spacing: -0.02em;
-    word-spacing: -0.22em;
-    text-wrap: balance;
+  /* One column on a phone, in reading order with the board right under the
+     button that fills it; two from 1024px, the board beside the copy. */
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "title" "lede" "actions" "board" "foot";
+    row-gap: 1rem;
+    padding-block: 1.5rem 1.75rem;
   }
 
-  .counters-proved {
+  /* Measured in Martian Mono at this weight, width and tracking, "Get charged
+     once." is 11.55em wide with the mark around "once.", and the whole line
+     20.2em. So below 1024px it is two lines sized to the screen (one line each
+     from 320px), and from 1024px one line across the band. The divisors keep
+     about 3% to spare. */
+  .hero-title {
+    grid-area: title;
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-stretch: 100%;
+    font-weight: 800;
+    font-size: clamp(1.5rem, calc((100vw - 2rem) / 11.9), 3.75rem);
+    line-height: 1.06;
+    letter-spacing: -0.035em;
+  }
+
+  .hero-title > span {
+    display: block;
+  }
+
+  .hero-once {
     background: var(--ink);
     color: var(--signal);
-    padding-inline: 0.18em;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
+    padding-inline: 0.12em;
+  }
+
+  .hero-lede {
+    grid-area: lede;
+    max-width: 46ch;
+    font-size: 1.0625rem;
+    font-weight: 500;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  .hero-actions {
+    grid-area: actions;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.5rem;
+  }
+
+  .hero-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 3rem;
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-stretch: 87.5%;
+    font-size: 0.875rem;
+    font-weight: 700;
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 4px;
+  }
+
+  .hero-link:hover {
+    text-decoration-thickness: 3px;
+  }
+
+  .hero-foot {
+    grid-area: foot;
+    max-width: 62ch;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+
+  /* How this demo runs: the long disclosure, one tap away. */
+  .about {
+    margin-top: 0.25rem;
+  }
+
+  .about > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    cursor: pointer;
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 3px;
+    list-style: none;
+  }
+
+  .about > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .about > summary::before {
+    content: "";
+    border-block: 0.3125rem solid transparent;
+    border-left: 0.4375rem solid currentColor;
+    transition: transform 160ms var(--ease-out);
+  }
+
+  .about[open] > summary::before {
+    transform: rotate(90deg);
+  }
+
+  .about-body {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.125rem;
+    padding-left: 0.875rem;
+    border-left: 2px solid var(--ink);
+  }
+
+  /* The board: what this session has done, read from the ledger. */
+  .hero-board {
+    grid-area: board;
+    align-self: start;
+    background: var(--paper);
+    border: 2px solid var(--ink);
+  }
+
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* The figure sits above its label; the label stays first for a screen reader. */
+  .board-cell {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    padding: 0.625rem 0.625rem 0.75rem;
+    transition:
+      background-color 240ms ease,
+      color 240ms ease;
+  }
+
+  .board-cell + .board-cell {
+    border-left: 1.5px solid var(--ink);
+  }
+
+  .board-cell dt {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .board-cell dd {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-stretch: 112.5%;
+    font-weight: 800;
+    font-size: 2.25rem;
+    line-height: 1.05;
+  }
+
+  /* Fewer charges than requests: the point, proved by this session. */
+  .board-proved {
+    background: var(--ink);
+    color: var(--signal);
+  }
+
+  .board-note {
+    min-height: calc(2lh + 1.25rem);
+    padding: 0.625rem;
+    border-top: 1.5px solid var(--ink);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .figure {
+    display: inline-block;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A figure that changed: up from below when it rose, down from above after a reset. */
+  .figure-pop {
+    animation: figure-pop 380ms var(--ease-out) both;
+  }
+
+  @keyframes figure-pop {
+    0% {
+      opacity: 0;
+      transform: translateY(calc(0.4em * var(--dir, 1))) scale(0.9);
+    }
+    60% {
+      opacity: 1;
+      transform: translateY(calc(-0.04em * var(--dir, 1))) scale(1.04);
+    }
+    100% {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* The hero's entrance, once per visit: the headline leads, the lede and the
+     board follow, then the buttons; the disclosure fades in place. Delays
+     shrink (100, 90, 80ms) so the group reads as one wave. */
+  .enter {
+    animation: enter 560ms var(--ease-out) both;
+    animation-delay: var(--delay, 0ms);
+  }
+
+  .hero-title.enter {
+    --rise: 14px;
+    animation-duration: 600ms;
+  }
+
+  .enter-fade {
+    animation: fade-in 500ms ease-out both;
+    animation-delay: var(--delay, 0ms);
+  }
+
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(var(--rise, 8px));
+    }
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
   }
 
   /* ── Bench: tabs and the request bar sit on the second neutral ── */
@@ -280,11 +496,13 @@
     text-align: center;
     transition:
       background-color 150ms var(--ease-out-quint),
-      transform 150ms var(--ease-out-quint);
+      color 150ms var(--ease-out-quint),
+      transform 140ms var(--ease-out);
   }
 
-  .btn:active:not(:disabled) {
-    transform: translateY(1px);
+  /* Pressed: the button gives a little under the finger. */
+  .btn:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: scale(0.97);
   }
 
   .btn-primary {
@@ -309,8 +527,48 @@
     color: var(--ink);
   }
 
-  .btn-quiet:hover {
+  .btn-quiet:hover:not(:disabled) {
     background: var(--signal);
+  }
+
+  /* Waiting on a charge or Show me: still legible, plainly not pressable. */
+  .btn-quiet:disabled {
+    border-color: var(--ink-2);
+    color: var(--ink-2);
+    cursor: not-allowed;
+  }
+
+  /* The hero's one big action (after .btn, which it builds on). */
+  /* As wide as its longest label, "Playing…", so pressing it moves nothing. */
+  .btn-hero {
+    justify-content: flex-start;
+    gap: 0.75rem;
+    min-width: 10rem;
+    min-height: 3.25rem;
+    padding-inline: 1.25rem 1.625rem;
+    background: var(--ink);
+    color: var(--signal);
+    font-stretch: 100%;
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .btn-hero:hover:not([aria-disabled="true"]) {
+    color: var(--paper);
+  }
+
+  .btn-hero[aria-disabled="true"] {
+    background: var(--ink-2);
+    border-color: var(--ink-2);
+    color: var(--paper);
+    cursor: progress;
+  }
+
+  .play {
+    width: 0;
+    height: 0;
+    border-block: 0.375rem solid transparent;
+    border-left: 0.5625rem solid currentColor;
   }
 
   /* ── The ladder: dashed lifelines at both edges and down the middle ── */
@@ -435,18 +693,56 @@
     border-right: 8px solid var(--ink);
   }
 
-  /* A new rung settles into place. Its arrows are whole from the first frame. */
-  .rung-new {
-    animation: rung-in 200ms var(--ease-out-quint);
+  /* A new rung draws in the order things happened (data-step in page.tsx): a
+     hop travelling right slides in from the left, one coming back from the
+     right, a verdict lands in place. About a third of a second in all. */
+  .rung-new > .hop {
+    animation: hop-in 200ms var(--ease-out) both;
   }
 
-  @keyframes rung-in {
+  .rung-new > [data-dir="out"] {
+    --hop-from: -8px;
+  }
+
+  .rung-new > [data-dir="back"] {
+    --hop-from: 8px;
+  }
+
+  .rung-new > [data-step="2"] {
+    animation-delay: 50ms;
+  }
+
+  .rung-new > [data-step="3"] {
+    animation-delay: 100ms;
+  }
+
+  .rung-new > [data-step="4"] {
+    animation-delay: 140ms;
+  }
+
+  .rung-new > .act {
+    animation: fade-in 200ms ease-out both;
+  }
+
+  .rung-new .stop {
+    animation: stop-land 260ms var(--ease-out) 50ms both;
+  }
+
+  @keyframes hop-in {
     from {
-      transform: translateY(-6px);
+      opacity: 0;
+      transform: translateX(var(--hop-from, 0));
     }
-    to {
-      transform: translateY(0);
+  }
+
+  @keyframes stop-land {
+    from {
+      transform: scale(0.88);
     }
+  }
+
+  .marker-new {
+    animation: fade-in 200ms ease-out both;
   }
 
   /* Activation bars: a process doing work on its lifeline. */
@@ -569,6 +865,18 @@
     text-align: right;
   }
 
+  /* The newest charge enters at the top of the log. */
+  .row-new {
+    animation: row-in 240ms var(--ease-out) both;
+  }
+
+  @keyframes row-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+
   /* The key is the one cell whose length the user sets, up to the 255
      characters the executor takes. On one line, as wide as the key up to
      13rem, it ends in an ellipsis where it is cut. It may break between any
@@ -680,10 +988,6 @@
   }
 
   @media (min-width: 640px) {
-    .counters {
-      font-size: 3rem;
-    }
-
     .tab {
       font-size: 0.8125rem;
       padding-inline: 0.875rem;
@@ -693,33 +997,88 @@
       font-stretch: 100%;
       font-size: 1.125rem;
     }
+
+    .hero-lede {
+      font-size: 1.1875rem;
+    }
+
+    .board-cell {
+      padding: 0.75rem 0.875rem 0.875rem;
+    }
+
+    .board-cell dd {
+      font-size: 3rem;
+    }
+
+    .board-note {
+      padding: 0.625rem 0.875rem;
+    }
   }
 
   @media (min-width: 768px) {
     .wrap {
       padding-inline: 2rem;
     }
+
+    .hero-title {
+      font-size: clamp(1.5rem, calc((100vw - 4rem) / 11.9), 3.75rem);
+    }
   }
 
-  @media (min-width: 1100px) {
-    .counters {
-      font-size: 4rem;
-      font-stretch: 112.5%;
+  @media (min-width: 1024px) {
+    .hero {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      grid-template-areas: "title title" "lede board" "actions board" "foot board";
+      grid-template-rows: auto auto auto 1fr;
+      column-gap: 3.5rem;
+      row-gap: 1.125rem;
+      padding-block: 2rem 1.75rem;
+    }
+
+    .hero-title {
+      font-size: min(calc((min(100vw, 77.5rem) - 4rem) / 20.6), 3.75rem);
+    }
+
+    .hero-title > span {
+      display: inline;
+    }
+
+    .hero-board {
+      margin-top: 0.375rem;
+    }
+
+    .board-cell dd {
+      font-size: 3.5rem;
     }
   }
 }
 
+/* Less motion: every entrance and pop becomes a short fade with no delay and
+   no movement, so the page is whole within a quarter second. Show me still
+   plays its steps in order, as a sequence of frames. */
 @media (prefers-reduced-motion: reduce) {
-  .rung-new {
+  .enter,
+  .enter-fade,
+  .figure-pop,
+  .rung-new > .hop,
+  .rung-new > .act,
+  .marker-new,
+  .row-new {
+    animation: fade-in 200ms ease-out both;
+  }
+
+  .rung-new .stop {
     animation: none;
   }
 
   .btn,
-  .tab {
+  .tab,
+  .board-cell,
+  .about > summary::before {
     transition: none;
   }
 
-  .btn:active:not(:disabled) {
+  .btn:active:not(:disabled):not([aria-disabled="true"]) {
     transform: none;
   }
 }

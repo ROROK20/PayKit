@@ -1,6 +1,9 @@
 "use client";
 
-import { useState, useRef, useEffect, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import {
+  useState, useRef, useEffect,
+  type CSSProperties, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction,
+} from "react";
 import {
   CountingMockProvider, IdempotentPaymentExecutor, InMemoryIdempotencyStore, BrowserWebhookEngine, FraudDetector,
   WebhookSignatureError, normalizeStripeEventType, type PaymentIntent, type FraudCheckResult,
@@ -71,11 +74,36 @@ function tally<T>(items: T[], key: (item: T) => string) {
 
 const cacheVerdict = (tag?: string) => (!tag ? "MISS" : tag === "cache_hit" ? "HIT" : "JOIN");
 
+const EMPTY_LEDGER: Ledger = { trace: [], providerCalls: 0, charges: 0 };
+
+/** What the payments form holds, and what a charge sends. */
+type Draft = { amount: number; key: string; description: string };
+
+/**
+ * Show me's reading time, between real calls. Nothing is simulated in these
+ * gaps: each charge is the executor's own answer, unpadded, the moment it lands.
+ */
+const SHOW_PACE_MS = { afterReset: 400, betweenCharges: 1200 };
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** A hero element's place in the entrance (see .enter in globals.css). */
+const delay = (ms: number) => ({ "--delay": `${ms}ms` }) as CSSProperties;
+
 export default function Home() {
   const [tab, setTab] = useState<Tab>("payment");
   const [mode, setMode] = useState<ApiMode>("demo");
-  const [ledger, setLedger] = useState<Ledger>({ trace: [], providerCalls: 0, charges: 0 });
+  const [ledger, setLedger] = useState<Ledger>(EMPTY_LEDGER);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  const [draft, setDraft] = useState<Draft>({ amount: 4999, key: "order_abc123", description: "Premium subscription" });
+  const [loading, setLoading] = useState(false);
+  // The executor refuses invalid input before any provider call (amount 0, a
+  // float like 49.99, a value past Number.MAX_SAFE_INTEGER); show why.
+  const [chargeError, setChargeError] = useState("");
+  // Show me is playing its two charges. The ref stops a second press in the
+  // same frame, before the state re-renders, from starting a second run.
+  const [playing, setPlaying] = useState(false);
+  const running = useRef(false);
 
   // Detect whether a live backend is reachable. On any failure we stay in
   // "demo" mode (the real SDK runs in-browser), so the page always works.
@@ -100,13 +128,98 @@ export default function Home() {
   const executorRef = useRef(new IdempotentPaymentExecutor(providerRef.current, { store: storeRef.current }));
   const webhookRef = useRef(new BrowserWebhookEngine());
   const fraudRef = useRef(new FraudDetector());
+  const provider = providerRef.current;
+  const store = storeRef.current;
+  const executor = executorRef.current;
+  const busy = loading || playing;
+
+  /** Every charge, from the form or from Show me, takes this one path through the real executor. */
+  const charge = async ({ amount, key, description }: Draft) => {
+    setLoading(true);
+    setChargeError("");
+    // Two independent witnesses, both read AFTER the call: what the executor
+    // tagged the result with, and whether the provider was actually called.
+    const before = provider.createPaymentCalls;
+    let outcome: Omit<Answered, "seq"> | Omit<Refused, "seq">;
+    try {
+      const intent = await executor.execute({
+        amount: { amount, currency: "USD" },
+        idempotencyKey: key,
+        description,
+      });
+      outcome = { kind: "answered", intent, providerCalls: provider.createPaymentCalls - before };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "Charge refused";
+      setChargeError(reason);
+      outcome = { kind: "refused", key, reason, providerCalls: provider.createPaymentCalls - before };
+    }
+    // A charge is a payment the provider holds: ask it, rather than infer it here.
+    const held = await provider.listPayments({ limit: Number.MAX_SAFE_INTEGER });
+    setLedger((l) => {
+      const seq = l.trace.filter((e) => e.kind !== "dropped").length + 1;
+      return {
+        trace: [...l.trace, { ...outcome, seq } as TraceEvent],
+        providerCalls: provider.createPaymentCalls,
+        charges: held.filter((p) => p.status === "succeeded").length,
+      };
+    });
+    setLoading(false);
+  };
+
+  const dropCache = () => {
+    store.clear();
+    setLedger((l) => (l.trace[l.trace.length - 1]?.kind === "dropped" ? l : { ...l, trace: [...l.trace, { kind: "dropped" }] }));
+  };
+
+  const reset = () => { provider.reset(); store.clear(); setChargeError(""); setLedger(EMPTY_LEDGER); };
+
+  /**
+   * Show me: Reset, then the form's request twice under its one key, through
+   * `charge`, the same path as the Charge Card button. Whatever the two calls
+   * answer is what the hero and the ladder show: a refused amount reads as
+   * refused, never as a HIT.
+   */
+  const showMe = async () => {
+    if (running.current || loading) return;
+    running.current = true;
+    const request = draft;
+    setTab("payment");
+    setPlaying(true);
+    try {
+      reset();
+      await pause(SHOW_PACE_MS.afterReset);
+      await charge(request);
+      await pause(SHOW_PACE_MS.betweenCharges);
+      await charge(request);
+    } finally {
+      running.current = false;
+      setPlaying(false);
+    }
+  };
+
+  /** Try it yourself: to the payments form, smoothly unless the visitor asked for less motion. */
+  const tryIt = (e: MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    setTab("payment");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("playground")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    document.getElementById("tab-payment")?.focus({ preventScroll: true });
+  };
 
   return (
     <div className="flex min-h-screen flex-col">
       <header className="wrap flex w-full flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h1 className="mono-wide text-lg font-extrabold">PayKit</h1>
-          <p className="text-sm text-ink-2">TypeScript payments SDK · Playground</p>
+          <p className="text-sm text-ink-2">
+            <span className="max-sm:hidden">TypeScript payments SDK · </span>
+            <a
+              href="https://rohankhiani.vercel.app/work"
+              className="underline decoration-1 underline-offset-[3px] hover:text-ink"
+            >
+              Built by Rohan Khiani
+            </a>
+          </p>
         </div>
         <div className="flex items-center gap-3">
           <ModeBadge mode={mode} />
@@ -120,27 +233,9 @@ export default function Home() {
         </div>
       </header>
 
-      <Band ledger={ledger} />
+      <Hero ledger={ledger} playing={playing} busy={busy} onShowMe={showMe} onTryIt={tryIt} />
 
-      <section aria-labelledby="what-runs" className="wrap w-full py-5">
-        <h2 id="what-runs" className="mono text-[0.8125rem] font-bold">Interactive SDK Playground</h2>
-        <div className="mt-2 grid gap-x-8 gap-y-2 text-[0.9375rem] leading-[1.45] md:grid-cols-3">
-          <p>
-            Test idempotent payments, webhook signature verification, and fraud detection: powered by the
-            {" "}<strong className="font-semibold">real PayKit SDK</strong> imported straight from the
-            {" "}<code className="mono-tight text-[0.8125rem]">paykit</code> package.
-          </p>
-          <p>
-            Payments go to its in-memory mock provider, so nothing is charged.
-            The webhook tab runs a Web Crypto reimplementation of its engine, held to it by a parity test.
-          </p>
-          <p>
-            By default everything runs in your browser (no backend); set <code className="mono-tight text-[0.8125rem]">NEXT_PUBLIC_API_URL</code> to send fraud checks to a live backend instead.
-          </p>
-        </div>
-      </section>
-
-      <div className="bench">
+      <div id="playground" className="bench">
         <div className="wrap">
           <div className="flex overflow-x-auto" role="tablist" aria-label="SDK feature tabs">
             {[
@@ -167,7 +262,17 @@ export default function Home() {
       <main className="flex-1">
         <div role="tabpanel" aria-labelledby={`tab-${tab}`}>
           {tab === "payment" && (
-            <PaymentTab executor={executorRef.current} provider={providerRef.current} store={storeRef.current} ledger={ledger} setLedger={setLedger} />
+            <PaymentTab
+              draft={draft}
+              setDraft={setDraft}
+              busy={busy}
+              loading={loading}
+              chargeError={chargeError}
+              ledger={ledger}
+              onCharge={() => charge(draft)}
+              onDropCache={dropCache}
+              onReset={reset}
+            />
           )}
           {tab === "webhook" && <WebhookTab engine={webhookRef.current} deliveries={deliveries} setDeliveries={setDeliveries} />}
           {tab === "fraud" && <FraudTab detector={fraudRef.current} mode={mode} />}
@@ -184,14 +289,21 @@ export default function Home() {
   );
 }
 
-// ── THE BAND ─────────────────────────────────────────────────────────────────
+// ── THE HERO ─────────────────────────────────────────────────────────────────
 
 /**
- * The SDK's point, then what this session has actually done. Every figure is
- * read from the ledger, and the provider's own list of payments is what counts
- * as a charge, so the line starts at zero and only ever says what happened.
+ * The SDK's point, the way to see it, and what this session has actually done.
+ * Every figure on the board is read from the ledger, and the provider's own
+ * list of payments is what counts as a charge, so the board starts at zero and
+ * only ever says what happened.
  */
-function Band({ ledger }: { ledger: Ledger }) {
+function Hero({ ledger, playing, busy, onShowMe, onTryIt }: {
+  ledger: Ledger;
+  playing: boolean;
+  busy: boolean;
+  onShowMe: () => void;
+  onTryIt: (e: MouseEvent<HTMLAnchorElement>) => void;
+}) {
   const answered = ledger.trace.filter(isAnswered);
   const refused = ledger.trace.filter(isRefused).length;
   const requests = answered.length + refused;
@@ -208,32 +320,126 @@ function Band({ ledger }: { ledger: Ledger }) {
 
   const note: string[] = [];
   if (requests === 0) {
-    note.push("Nothing sent yet. Press Charge Card, then press it again with the same key.");
+    note.push(playing
+      ? "Provider and cache reset. The first charge is next."
+      : "Nothing sent yet. Show me sends a charge, then sends it again with the same key.");
   } else {
     note.push(`The provider was called ${times(providerCalls)}.`);
     if (hits > 0) note.push(`${count(hits, "request")} stopped at the idempotency cache.`);
     if (replays > 0) note.push(`It replayed the key's original payment ${times(replays)}, charging nothing new.`);
     if (refused > 0) note.push(`${refused} refused.`);
-    if (requests === 1 && answered.length === 1) note.push("Press Charge Card again with the same key.");
+    if (requests === 1 && answered.length === 1) {
+      note.push(playing ? "Next: the same request again, with the same key." : "Press Charge Card again with the same key.");
+    }
   }
 
   return (
     <section className="band" aria-labelledby="the-point">
-      <div className="wrap py-5 md:py-6">
-        <h2 id="the-point" className="max-w-[60ch] text-lg font-semibold leading-snug md:text-[1.375rem]">
-          A retried request does not charge twice, within the window a key is remembered.
+      <div className="wrap hero">
+        <h2 id="the-point" className="hero-title enter" style={delay(0)}>
+          <span>Click twice.</span>{" "}
+          <span>Get charged <span className="hero-once">once.</span></span>
         </h2>
-        <p className="counters mt-2" aria-live="polite">
-          {count(requests, "request")},{" "}
-          <span className={clsx(fewerChargesThanRequests && "counters-proved")}>{count(charges, "charge")}</span>
+
+        <p className="hero-lede enter" style={delay(100)}>
+          PayKit is a TypeScript payments SDK. Give a charge an idempotency key, and a double-click or a
+          retry with that key gets the first payment back instead of a second charge, for as long as the
+          key is remembered (24&nbsp;hours by default).
         </p>
-        <p className="mt-2 max-w-[75ch] text-base font-medium leading-snug">{note.join(" ")}</p>
-        <noscript>
-          <p className="mt-2 text-base font-semibold">This playground runs the SDK in your browser, so it needs JavaScript.</p>
-        </noscript>
+
+        <div className="hero-actions enter" style={delay(190)}>
+          <button
+            id="show-me"
+            type="button"
+            onClick={onShowMe}
+            aria-disabled={busy}
+            aria-busy={playing}
+            className="btn btn-hero"
+          >
+            <span aria-hidden="true" className="play" />
+            {playing ? "Playing…" : "Show me"}
+          </button>
+          <a href="#playground" onClick={onTryIt} className="hero-link">
+            Try it yourself <span aria-hidden="true">↓</span>
+          </a>
+        </div>
+
+        <div className="hero-board enter" style={delay(100)}>
+          <dl className="board">
+            <div className="board-cell">
+              <dt>Requests</dt>
+              <dd><Count value={requests} /></dd>
+            </div>
+            <div className="board-cell">
+              <dt>Provider calls</dt>
+              <dd><Count value={providerCalls} /></dd>
+            </div>
+            <div className={clsx("board-cell", fewerChargesThanRequests && "board-proved")}>
+              <dt>Charges</dt>
+              <dd><Count value={charges} /></dd>
+            </div>
+          </dl>
+          <p className="board-note" aria-live="polite">
+            <span className="sr-only">
+              {count(requests, "request")}, {count(providerCalls, "provider call")}, {count(charges, "charge")}.{" "}
+            </span>
+            {note.join(" ")}
+          </p>
+        </div>
+
+        <div className="hero-foot enter-fade" style={delay(270)}>
+          <p>
+            <strong className="font-bold">Nothing is really charged.</strong> Payments run through the real
+            SDK in your browser, against its in-memory mock provider.
+          </p>
+          <details className="about">
+            <summary>How this demo runs</summary>
+            <div className="about-body">
+              <p>
+                Test idempotent payments, webhook signature verification and fraud detection, powered by the
+                {" "}<strong className="font-semibold">real PayKit SDK</strong> imported straight from the
+                {" "}<code className="mono-tight text-[0.8125rem]">paykit</code> package.
+              </p>
+              <p>
+                Payments go to its in-memory mock provider, so nothing is charged.
+                The webhook tab runs a Web Crypto reimplementation of its engine, held to it by a parity test.
+              </p>
+              <p>
+                By default everything runs in your browser (no backend); set <code className="mono-tight text-[0.8125rem]">NEXT_PUBLIC_API_URL</code> to send fraud checks to a live backend instead.
+              </p>
+            </div>
+          </details>
+          <noscript>
+            <p className="mt-2 font-semibold">This playground runs the SDK in your browser, so it needs JavaScript.</p>
+          </noscript>
+        </div>
       </div>
     </section>
   );
+}
+
+/**
+ * A board figure. When it changes, the new value pops in, rising when the
+ * figure went up and dropping when a reset took it down; the first value a
+ * visitor sees arrives with the board's own entrance instead.
+ */
+function Count({ value }: { value: number }) {
+  const previous = useRef(value);
+  const mounted = useRef(false);
+  const dir = value >= previous.current ? 1 : -1;
+  useEffect(() => {
+    previous.current = value;
+  }, [value]);
+  useEffect(() => {
+    mounted.current = true;
+  }, []);
+  return <Figure key={value} value={value} pop={mounted.current} dir={dir} />;
+}
+
+/** One value of a Count, keyed by it: whether it pops, and which way, is fixed when it mounts. */
+function Figure({ value, pop, dir }: { value: number; pop: boolean; dir: number }) {
+  const [style] = useState(() => (pop ? ({ "--dir": dir } as CSSProperties) : undefined));
+  return <span className={clsx("figure", style && "figure-pop")} style={style}>{value}</span>;
 }
 
 // ── SHARED PARTS ─────────────────────────────────────────────────────────────
@@ -288,54 +494,21 @@ const LADDER_EVENTS = 4;
 /** The trace log narrows a long key's cell, but never past this many leading characters (see .trace-key). */
 const KEY_UNBROKEN = 10;
 
-function PaymentTab({ executor, provider, store, ledger, setLedger }: {
-  executor: IdempotentPaymentExecutor;
-  provider: CountingMockProvider;
-  store: InMemoryIdempotencyStore;
+function PaymentTab({ draft, setDraft, busy, loading, chargeError, ledger, onCharge, onDropCache, onReset }: {
+  draft: Draft;
+  setDraft: Dispatch<SetStateAction<Draft>>;
+  /** A charge or Show me is running: these controls wait for it. */
+  busy: boolean;
+  loading: boolean;
+  chargeError: string;
   ledger: Ledger;
-  setLedger: Dispatch<SetStateAction<Ledger>>;
+  onCharge: () => void;
+  onDropCache: () => void;
+  onReset: () => void;
 }) {
-  const [amount, setAmount] = useState(4999);
-  const [key, setKey] = useState("order_abc123");
-  const [description, setDescription] = useState("Premium subscription");
-  const [loading, setLoading] = useState(false);
-  // The executor refuses invalid input before any provider call (amount 0, a
-  // float like 49.99, a value past Number.MAX_SAFE_INTEGER); show why.
-  const [chargeError, setChargeError] = useState("");
-
-  const handleCharge = async () => {
-    setLoading(true);
-    setChargeError("");
-    // Two independent witnesses, both read AFTER the call: what the executor
-    // tagged the result with, and whether the provider was actually called.
-    const before = provider.createPaymentCalls;
-    let outcome: Omit<Answered, "seq"> | Omit<Refused, "seq">;
-    try {
-      const intent = await executor.execute({
-        amount: { amount, currency: "USD" },
-        idempotencyKey: key,
-        description,
-      });
-      outcome = { kind: "answered", intent, providerCalls: provider.createPaymentCalls - before };
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : "Charge refused";
-      setChargeError(reason);
-      outcome = { kind: "refused", key, reason, providerCalls: provider.createPaymentCalls - before };
-    }
-    // A charge is a payment the provider holds: ask it, rather than infer it here.
-    const held = await provider.listPayments({ limit: Number.MAX_SAFE_INTEGER });
-    setLedger((l) => {
-      const seq = l.trace.filter((e) => e.kind !== "dropped").length + 1;
-      return {
-        trace: [...l.trace, { ...outcome, seq } as TraceEvent],
-        providerCalls: provider.createPaymentCalls,
-        charges: held.filter((p) => p.status === "succeeded").length,
-      };
-    });
-    setLoading(false);
-  };
-
+  const { amount, key, description } = draft;
   const answered = ledger.trace.filter(isAnswered);
+  const newestSeq = answered[answered.length - 1]?.seq;
   const refused = ledger.trace.filter(isRefused).length;
   const keyCounts = tally(answered, (a) => a.intent.idempotencyKey);
   const idCounts = tally(answered, (a) => a.intent.id);
@@ -367,7 +540,7 @@ function PaymentTab({ executor, provider, store, ledger, setLedger }: {
           className="wrap grid gap-x-4 gap-y-3 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,4fr)] min-[1180px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,4fr)_auto]"
           onSubmit={(e) => {
             e.preventDefault();
-            handleCharge();
+            if (!busy) onCharge();
           }}
         >
           <Field id="charge-amount" label="Amount (cents)" note={`= ${dollars(amount)} USD`}>
@@ -376,7 +549,7 @@ function PaymentTab({ executor, provider, store, ledger, setLedger }: {
               type="number"
               aria-label="Amount in cents"
               value={amount}
-              onChange={(e) => setAmount(Number(e.target.value))}
+              onChange={(e) => setDraft((d) => ({ ...d, amount: Number(e.target.value) }))}
               className="input"
             />
           </Field>
@@ -386,7 +559,7 @@ function PaymentTab({ executor, provider, store, ledger, setLedger }: {
               type="text"
               aria-label="Idempotency key"
               value={key}
-              onChange={(e) => setKey(e.target.value)}
+              onChange={(e) => setDraft((d) => ({ ...d, key: e.target.value }))}
               className="input"
             />
           </Field>
@@ -396,20 +569,18 @@ function PaymentTab({ executor, provider, store, ledger, setLedger }: {
               type="text"
               aria-label="Payment description"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
               className="input"
             />
           </Field>
           <div className="grid grid-cols-2 gap-2 md:col-span-3 md:flex md:flex-wrap min-[1180px]:col-span-1 min-[1180px]:mt-6 min-[1180px]:items-start">
-            <button type="submit" disabled={loading} aria-label="Charge card" className="btn btn-primary col-span-2 md:min-w-[9rem]">
+            <button type="submit" disabled={busy} aria-label="Charge card" className="btn btn-primary col-span-2 md:min-w-[9rem]">
               {loading ? "Processing..." : "Charge Card"}
             </button>
             <button
               type="button"
-              onClick={() => {
-                store.clear();
-                setLedger((l) => (l.trace[l.trace.length - 1]?.kind === "dropped" ? l : { ...l, trace: [...l.trace, { kind: "dropped" }] }));
-              }}
+              onClick={onDropCache}
+              disabled={busy}
               aria-label="Drop idempotency cache"
               className="btn btn-quiet"
             >
@@ -417,7 +588,8 @@ function PaymentTab({ executor, provider, store, ledger, setLedger }: {
             </button>
             <button
               type="button"
-              onClick={() => { provider.reset(); store.clear(); setChargeError(""); setLedger({ trace: [], providerCalls: 0, charges: 0 }); }}
+              onClick={onReset}
+              disabled={busy}
               aria-label="Reset provider and idempotency cache"
               className="btn btn-quiet"
             >
@@ -453,7 +625,7 @@ function PaymentTab({ executor, provider, store, ledger, setLedger }: {
             <div ref={traceRef} className="max-h-96 overflow-auto border-t-[1.5px] border-ink" tabIndex={0} role="region" aria-labelledby="trace-log">
               {answered.length === 0 ? (
                 <p className="py-6 text-[0.9375rem]">
-                  No charges yet. Click &quot;Charge Card&quot; to start.
+                  No charges yet. Press &quot;Show me&quot; above, or &quot;Charge Card&quot;, to start.
                 </p>
               ) : (
                 <table className="trace">
@@ -470,7 +642,7 @@ function PaymentTab({ executor, provider, store, ledger, setLedger }: {
                   </thead>
                   <tbody>
                     {[...answered].reverse().slice(0, 10).map((p) => (
-                      <tr key={p.seq}>
+                      <tr key={p.seq} className={clsx(p.seq === newestSeq && "row-new")}>
                         <th scope="row">{p.seq}</th>
                         <td><Matched on={(idCounts.get(p.intent.id) ?? 0) > 1}>{p.intent.id.slice(0, 22)}…</Matched></td>
                         <td>
@@ -531,14 +703,14 @@ function Ladder({ trace, keyCounts, idCounts }: { trace: TraceEvent[]; keyCounts
         <LaneHeads left="client" middle="PayKit executor" right="mock provider" />
         {recent.length === 0 ? (
           <div className="lanes lanes-empty">
-            <p>Nothing on the wire yet. Press Charge Card and the first request draws here.</p>
+            <p>Nothing on the wire yet. Press Show me or Charge Card, and each request draws here.</p>
           </div>
         ) : (
           <ol className="lanes" aria-labelledby="ladder">
             {recent.map((e, i) => {
               const fresh = i === recent.length - 1;
               if (e.kind === "dropped") {
-                return <li key={`drop-${trace.indexOf(e)}`} className="marker"><span>idempotency cache dropped</span></li>;
+                return <li key={`drop-${trace.indexOf(e)}`} className={clsx("marker", fresh && "marker-new")}><span>idempotency cache dropped</span></li>;
               }
               if (e.kind === "refused") return <RefusedRung key={e.seq} attempt={e} fresh={fresh} />;
               return (
@@ -575,12 +747,15 @@ function AnsweredRung({ attempt, fresh, keyMatched, idMatched, replayed }: {
   const reachedProvider = providerCalls > 0;
   const shortId = `${intent.id.slice(0, 22)}…`;
 
+  // A new rung draws in the order things happened (data-step), not grid order:
+  // out to the executor, on to the provider, then back the way it came. A HIT
+  // stops at the executor and turns straight back.
   return (
     <li className={clsx("rung", fresh && "rung-new")}>
       <span aria-hidden="true" className={clsx("act act-mid", !reachedProvider && "act-stop")} />
       {reachedProvider && <span aria-hidden="true" className="act act-end" />}
 
-      <div className="hop">
+      <div className="hop" data-step="1" data-dir="out">
         <p className="hop-label">
           <b>#{seq}</b>
           <span className="hop-clip" title={intent.idempotencyKey}><span className="max-sm:hidden">charge </span><Matched on={keyMatched}>{intent.idempotencyKey}</Matched></span>
@@ -588,7 +763,7 @@ function AnsweredRung({ attempt, fresh, keyMatched, idMatched, replayed }: {
         <Wire />
       </div>
       {reachedProvider ? (
-        <div className="hop">
+        <div className="hop" data-step="2" data-dir="out">
           <p className="hop-label">
             <b>{cacheVerdict(tag)}</b>
             <span>createPayment</span>
@@ -597,13 +772,13 @@ function AnsweredRung({ attempt, fresh, keyMatched, idMatched, replayed }: {
           <Wire />
         </div>
       ) : (
-        <div className="hop">
+        <div className="hop" data-step="2">
           <p className="stop stop-match">{cacheVerdict(tag)}</p>
           <code className="mono-tight ml-2 text-xs">{tag}</code>
         </div>
       )}
 
-      <div className="hop">
+      <div className="hop" data-step={reachedProvider ? "4" : "3"} data-dir="back">
         <p className="hop-label">
           <span>{intent.status}</span>
           <span>{dollars(intent.amount.amount)}</span>
@@ -612,7 +787,7 @@ function AnsweredRung({ attempt, fresh, keyMatched, idMatched, replayed }: {
         <Wire back />
       </div>
       {reachedProvider ? (
-        <div className="hop">
+        <div className="hop" data-step="3" data-dir="back">
           <p className="hop-label">
             <span className="hop-clip"><Matched on={idMatched}>{shortId}</Matched></span>
             {replayed && <span>replayed, same payment</span>}
@@ -620,7 +795,7 @@ function AnsweredRung({ attempt, fresh, keyMatched, idMatched, replayed }: {
           <Wire back />
         </div>
       ) : (
-        <div className="hop">
+        <div className="hop" data-step="4">
           <p className="hop-label hop-quiet"><span>provider not called, +{providerCalls}</span></p>
         </div>
       )}
@@ -635,7 +810,7 @@ function RefusedRung({ attempt, fresh }: { attempt: Refused; fresh: boolean }) {
       <span aria-hidden="true" className={clsx("act act-mid act-short", !reachedProvider && "act-refused")} />
       {reachedProvider && <span aria-hidden="true" className="act act-end act-short act-refused" />}
 
-      <div className="hop">
+      <div className="hop" data-step="1" data-dir="out">
         <p className="hop-label">
           <b>#{attempt.seq}</b>
           <span className="hop-clip" title={attempt.key}><span className="max-sm:hidden">charge </span>{attempt.key}</span>
@@ -643,15 +818,15 @@ function RefusedRung({ attempt, fresh }: { attempt: Refused; fresh: boolean }) {
         <Wire />
       </div>
       {reachedProvider ? (
-        <div className="hop">
+        <div className="hop" data-step="2" data-dir="out">
           <p className="hop-label"><span>createPayment</span><b className="ml-auto">+{attempt.providerCalls}</b></p>
           <Wire />
         </div>
       ) : (
-        <div className="hop"><p className="stop stop-refused">REFUSED</p></div>
+        <div className="hop" data-step="2"><p className="stop stop-refused">REFUSED</p></div>
       )}
 
-      <div className="col-span-2 min-w-0 bg-paper">
+      <div className="hop col-span-2 bg-paper" data-step="3">
         <p className="hop-label !block">
           {reachedProvider && <b className="mr-2 text-refuse">REFUSED</b>}
           <span>{attempt.reason}</span>

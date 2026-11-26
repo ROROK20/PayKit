@@ -127,12 +127,19 @@ try {
   await waitForHttp(URL, 60_000);
   browser = await chromium.launch();
 
-  // Social card: the landing view, 1200×630 (the OG size) at 2×.
+  // Social card: the first screen after Show me has played, 1200×630 (the OG
+  // size) at 2×: one charge sent twice with one key, one provider call, one charge.
   const og = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 2 });
   await og.goto(URL);
   await og.getByText("In-browser SDK", { exact: true }).waitFor({ timeout: 30_000 });
   await og.getByText("0 total").waitFor();
+  const showMe = og.locator("#show-me");
+  await clickUntil(showMe, async () => (await showMe.getAttribute("aria-busy")) === "true");
+  await og.waitForFunction(() => document.querySelector("#show-me")?.getAttribute("aria-busy") === "false", null, { timeout: 30_000 });
+  const board = (await og.locator(".board-cell dd").allInnerTexts()).join(",");
+  if (board !== "2,1,1") throw new Error(`expected the board at 2 requests, 1 provider call, 1 charge, got ${board}`);
   await settled(og);
+  await og.evaluate(() => window.scrollTo(0, 0));
   await og.screenshot({ path: join(ROOT, OG) });
 
   // README screenshot: two charges with one key — the second served from the
@@ -163,7 +170,11 @@ try {
       "production build of the playground (next build, next start) without NEXT_PUBLIC_API_URL: the real SDK in the browser",
     frontendSourcesSha256: frontendSourcesSha256(ROOT),
     images: {
-      [OG]: { sha256: sha256File(OG), viewport: "1200x630 @2x", shows: "landing view, no charges yet" },
+      [OG]: {
+        sha256: sha256File(OG),
+        viewport: "1200x630 @2x",
+        shows: "first screen after Show me: one charge sent twice with one key, one provider call, one charge",
+      },
       [SCREENSHOT]: {
         sha256: sha256File(SCREENSHOT),
         viewport: "1440x925 @2x",

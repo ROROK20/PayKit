@@ -40,7 +40,19 @@
  *      1180 and 1440px and on a touch screen at 768x1024 and 1180x820: on every
  *      tab the fields are one height, no field's default value scrolls inside
  *      it, and the event-type select is as wide as its widest option.
- *  11. Zero console errors across the whole run.
+ *  11. The first screen sells the point and still discloses: at 1440x900 and
+ *      390x844 the headline, the Show me button and "Nothing is really
+ *      charged." are all above the fold, and "How this demo runs" holds the
+ *      setup facts (mock provider, Web Crypto reimplementation held by a parity
+ *      test, browser by default). The headline keeps one line per sentence
+ *      from 320px, and is one line from 1024px.
+ *  12. Show me plays the real sequence through the in-browser SDK: from a
+ *      dirty session it resets, then a MISS that calls the provider (+1) and a
+ *      same-key HIT that does not (+0), the same payment id 1.2s apart, and the
+ *      board reads 2 requests, 1 provider call, 1 charge. The payment controls
+ *      wait while it plays. With an amount the executor refuses, the same
+ *      button reads 2 refused and 0 provider calls: never a HIT.
+ *  13. Zero console errors across the whole run.
  *
  * It self-provisions: builds the SDK (so the playground exercises the CURRENT
  * source, never a stale dist/), spawns `next dev` on :3005 (PAYKIT_UI_PORT
@@ -255,7 +267,7 @@ try {
   });
   page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
   await page.goto(UI, { waitUntil: "domcontentloaded", timeout: 90000 });
-  await page.getByText("Interactive SDK Playground").waitFor({ timeout: 90000 });
+  await page.getByRole("heading", { name: "Click twice. Get charged once." }).waitFor({ timeout: 90000 });
 
   await check("playground served by the real SDK (in-browser badge)", async () => {
     // No API is configured, so the playground must report that it is running
@@ -271,6 +283,52 @@ try {
     if (!og.url || !og.image) throw new Error(`og:url ${og.url}, og:image ${og.image}`);
     if (new URL(og.url).origin !== new URL(og.image).origin)
       throw new Error(`og:url ${og.url} is not the site of og:image ${og.image}`);
+  });
+
+  // ---- First screen: the point, the button, and the disclosure ------------
+  const heading = page.getByRole("heading", { name: "Click twice. Get charged once." });
+  const showBtn = page.locator("#show-me");
+  const notCharged = page.getByText("Nothing is really charged.", { exact: true });
+  const about = page.locator("details.about");
+
+  await check("first screen at 1440x900 and 390x844: headline, Show me and \"Nothing is really charged.\" above the fold", async () => {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      for (const [what, locator] of [["headline", heading], ["Show me", showBtn], ["the disclosure", notCharged]]) {
+        const box = await locator.boundingBox();
+        if (!box) throw new Error(`${width}px: ${what} is not rendered`);
+        if (box.y + box.height > height) throw new Error(`${width}px: ${what} ends at ${Math.round(box.y + box.height)}px, below the ${height}px fold`);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  await check("How this demo runs holds the setup facts, and opens", async () => {
+    const facts = await about.textContent();
+    for (const fact of [
+      "real PayKit SDK",
+      "Payments go to its in-memory mock provider, so nothing is charged.",
+      "The webhook tab runs a Web Crypto reimplementation of its engine, held to it by a parity test.",
+      "By default everything runs in your browser (no backend)",
+      "NEXT_PUBLIC_API_URL",
+    ]) {
+      if (!facts.includes(fact)) throw new Error(`missing: "${fact}"`);
+    }
+    await about.locator("summary").click();
+    if (!(await about.evaluate((d) => d.open))) throw new Error("the details did not open");
+    if (!(await about.getByText("Web Crypto reimplementation", { exact: false }).isVisible())) throw new Error("opened, but the facts are not visible");
+    await about.locator("summary").click();
+  });
+
+  await check("the headline keeps one line per sentence from 320px, and is one line from 1024px", async () => {
+    for (const width of [320, 360, 390, 768, 1023, 1024, 1180, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const lines = await heading.evaluate((h) => Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)));
+      const want = width >= 1024 ? 1 : 2;
+      if (lines !== want) throw new Error(`${width}px: the headline takes ${lines} lines, expected ${want}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
   });
 
   // ---- Webhook tab: a tampered payload is never dispatched -----------------
@@ -377,6 +435,57 @@ try {
     await waitUntil(`payment row #${expectRows}`, async () => (await rows.count()) === expectRows, 15000);
     return rowCells(0);
   };
+
+  // ---- Show me: the real sequence, from the hero -------------------------
+  const boardFigures = () => page.locator(".board-cell dd").allInnerTexts();
+  const boardNote = () => page.locator(".board-note").innerText();
+  const amountInput = page.getByLabel("Amount in cents");
+  /** Press Show me until it takes (a click before hydration is swallowed), then wait until it has played. */
+  const playShowMe = async () => {
+    await clickUntil("Show me", showBtn, async () => (await showBtn.getAttribute("aria-busy")) === "true");
+    if (!(await chargeBtn.isDisabled())) throw new Error("Charge Card stayed enabled while Show me played");
+    if (!(await resetBtn.isDisabled())) throw new Error("Reset stayed enabled while Show me played");
+    await waitUntil("Show me finished", async () => (await showBtn.getAttribute("aria-busy")) === "false", 15000);
+  };
+
+  await check("Show me resets, then plays a MISS (+1) and a same-key HIT (+0): the board reads 2 requests, 1 provider call, 1 charge", async () => {
+    // Dirty the session first, so a Show me that did not reset would show three rows.
+    await clickUntil("Idempotent Payments tab", paymentTab, async () => (await paymentTab.getAttribute("aria-selected")) === "true");
+    await chargeOnce("order_before_show_me", (await rows.count()) + 1);
+    await keyInput.fill("order_abc123");
+    await playShowMe();
+    if ((await rows.count()) !== 2) throw new Error(`${await rows.count()} trace rows after Show me, expected its 2`);
+    const [secondId, secondKey, , , secondCache, secondProvider] = await rowCells(0);
+    const [firstId, firstKey, , , firstCache, firstProvider] = await rowCells(1);
+    if (firstKey !== "order_abc123" || secondKey !== "order_abc123") throw new Error(`keys ${firstKey}, ${secondKey}`);
+    if (firstCache !== "MISS" || firstProvider !== "+1") throw new Error(`first charge ${firstCache} ${firstProvider}, expected MISS +1`);
+    if (!/\bHIT\b/.test(secondCache) || !secondCache.includes("cache_hit") || secondProvider !== "+0") {
+      throw new Error(`second charge ${secondCache} ${secondProvider}, expected HIT cache_hit +0`);
+    }
+    if (secondId !== firstId) throw new Error(`payment id changed ${firstId} -> ${secondId}: a second payment was made`);
+    if ((await providerCalls()) !== "1") throw new Error(`provider calls ${await providerCalls()}, expected 1`);
+    const figures = await boardFigures();
+    if (figures.join(",") !== "2,1,1") throw new Error(`board reads ${figures.join(", ")}, expected 2, 1, 1`);
+    if (!(await page.locator(".board-proved").innerText()).includes("Charges")) throw new Error("the charges figure is not the one marked");
+    const note = await boardNote();
+    if (!note.includes("The provider was called once.") || !note.includes("1 request stopped at the idempotency cache.")) throw new Error(`board note: ${note}`);
+    if ((await showBtn.innerText()).trim() !== "Show me") throw new Error(`button reads ${await showBtn.innerText()}, expected Show me once it has played`);
+  });
+
+  await check("Show me with an amount the executor refuses reads 2 refused and 0 provider calls, never a HIT", async () => {
+    await amountInput.fill("0");
+    try {
+      await playShowMe();
+      const figures = await boardFigures();
+      if (figures.join(",") !== "2,0,0") throw new Error(`board reads ${figures.join(", ")}, expected 2, 0, 0`);
+      if ((await page.locator(".board-proved").count()) !== 0) throw new Error("a refused run marked the charges figure");
+      const note = await boardNote();
+      if (!note.includes("2 refused.") || /HIT|stopped at the idempotency cache/.test(note)) throw new Error(`board note: ${note}`);
+      if ((await rows.count()) !== 0) throw new Error(`${await rows.count()} answered rows from two refused charges`);
+    } finally {
+      await amountInput.fill("4999");
+    }
+  });
 
   await check("payments tab opens", () =>
     clickUntil("Idempotent Payments tab", paymentTab, async () => (await paymentTab.getAttribute("aria-selected")) === "true"),

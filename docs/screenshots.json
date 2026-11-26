@@ -1,15 +1,15 @@
 {
-  "capturedAt": "2026-11-11",
+  "capturedAt": "2026-11-26",
   "capturedFrom": "production build of the playground (next build, next start) without NEXT_PUBLIC_API_URL: the real SDK in the browser",
-  "frontendSourcesSha256": "96ae630742d88137a138e6ccf957e3a3a9d37022de2d48dcce4da57b53c69b43",
+  "frontendSourcesSha256": "e30c6980e568cf18964ee401f01165ef44f4e1dadd2dbf23d04793a8cfbb8ca3",
   "images": {
     "frontend/public/og.png": {
-      "sha256": "e90262e878a273e76b345f5cafd539edc25c6780cf6821055e99106c5a077e60",
+      "sha256": "129cf3a8000b1e8cfeebfbc94d3353a6ef02e206a30f5351e545a66ab431f3a8",
       "viewport": "1200x630 @2x",
-      "shows": "landing view, no charges yet"
+      "shows": "first screen after Show me: one charge sent twice with one key, one provider call, one charge"
     },
     "docs/screenshot.png": {
-      "sha256": "bc83813c6f9a5b6e4c05235f48a2f5d77a7e6bef952767ac8a98a6df32376546",
+      "sha256": "964e910bd200aa3ab52226765f3da64f4c84d59e635105394bb2725c7ba92db7",
       "viewport": "1440x925 @2x",
       "shows": "two charges with one idempotency key: MISS, then HIT, and one provider call"
     }

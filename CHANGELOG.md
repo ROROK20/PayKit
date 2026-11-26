@@ -8,6 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The playground's first screen leads with what PayKit does.** "Click twice. Get charged once." heads it, over one plain sentence with the conditions (the same key, within the window a key is remembered). A **Show me** button resets the playground and sends the form's charge twice under one key through the real executor in the browser: a MISS that calls the mock provider, then a HIT that does not. A board beside it counts requests, provider calls and charges from those two calls, and the ladder and trace log draw them as they land. "Nothing is really charged." stays on the first screen; the setup notes (the mock provider, the Web Crypto webhook engine and its parity test, the optional backend) moved word for word into "How this demo runs". The README screenshot and the social card are re-captured.
 - `node e2e/smoke.mjs` and `npm run capture` take `PAYKIT_UI_PORT` and `PAYKIT_CAPTURE_PORT`, for a machine where 3005 or 3007 is taken; the capture waits for the page's entrance to finish before each image.
 
 ### Fixed
